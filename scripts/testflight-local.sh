@@ -67,6 +67,17 @@ done
 
 echo "==> Embed entitlements"
 app=$(find "$archive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+# A framework whose Info.plist states a lower minimum iOS than its binary was built for is
+# rejected at upload ("does not support the minimum OS Version"; onnxruntime says 13.0 for a
+# 16.1 binary). State the binary's own minimum.
+find "$app/Frameworks" -maxdepth 1 -name '*.framework' 2>/dev/null | while IFS= read -r framework; do
+    binary="$framework/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$framework/Info.plist" 2>/dev/null)"
+    [[ -f "$binary" ]] || continue
+    minos=$(vtool -show-build "$binary" 2>/dev/null | awk '/minos/ { print $2; exit }')
+    [[ -n "$minos" ]] || continue
+    /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $minos" "$framework/Info.plist" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string $minos" "$framework/Info.plist"
+done
 sed 's/$(TeamIdentifierPrefix)/B2Z256T95E./' iosApp/iosApp/iosApp.entitlements > "$out/app.entitlements"
 codesign --force --deep --sign - --timestamp=none --entitlements "$out/app.entitlements" "$app"
 # Nested frameworks (MPV / FFmpeg) must not keep that ad-hoc signature: App Store Connect rejects

@@ -12,9 +12,15 @@ if [[ ! -f "${repository_root}/MPVKit/Package.swift" ]]; then
     git -C "${repository_root}" submodule update --init --depth 1 MPVKit
 fi
 
-if [[ -f "${engine_framework}/Info.plist" ]]; then
+# Total Eclipse: the version downloaded is noted beside the framework, so a version bump
+# fetches the new engine instead of keeping an older one.
+engine_stamp="${engine_framework}.version"
+if [[ -f "${engine_framework}/Info.plist" && "$(cat "${engine_stamp}" 2>/dev/null)" == "${engine_version}" ]]; then
     exit 0
 fi
+rm -rf "${engine_framework}"
+# Gradle keeps the Kotlin bindings made from the old engine's headers; make it read the new ones.
+rm -rf "${repository_root}"/composeApp/build/classes/kotlin/ios*/main/cinterop/*nuvioengine*
 
 temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/nuvio-ios-dependencies.XXXXXX")"
 trap 'rm -rf "${temporary_directory}"' EXIT
@@ -45,3 +51,4 @@ fi
 
 mkdir -p "$(dirname "${engine_framework}")"
 ditto "${source_framework}" "${engine_framework}"
+echo "${engine_version}" > "${engine_stamp}"
