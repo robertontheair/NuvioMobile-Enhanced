@@ -227,6 +227,7 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
                 enabled = !runtime.isMiniPresentation && isLiquidGlassSupported() && !hdrVideo,
             ),
             LocalPlayerControlGlassEnabled provides playerSettingsUiState.playerControlGlassEnabled,
+            LocalPlayerAvoidDisplayCutout provides playerSettingsUiState.avoidDisplayCutout,
         ) {
             runtime.RenderPlayerRuntimeUi(
                 partyPanelWidth = partyPanelWidth,
