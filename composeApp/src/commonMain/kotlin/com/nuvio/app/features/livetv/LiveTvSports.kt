@@ -1,6 +1,8 @@
 package com.nuvio.app.features.livetv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -32,6 +33,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +45,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.logging.InAppLogger
@@ -108,6 +116,10 @@ data class LiveTvSportsCompetitor(
     val score: String?,
     val isHome: Boolean,
     val isWinner: Boolean,
+    /** Total Eclipse: ESPN's abbreviation ("TOR"), for the initials when there's no logo. */
+    val abbreviation: String = "",
+    /** Total Eclipse: ESPN's team colour (hex, no #), behind those initials. */
+    val color: String? = null,
 )
 
 data class LiveTvSportsEvent(
@@ -145,24 +157,53 @@ object LiveTvSportsRepository {
     val uiState: StateFlow<LiveTvSportsUiState> = _uiState.asStateFlow()
     private var job: Job? = null
 
-    /** Refreshes when stale: every minute while something is live, otherwise every five minutes. */
-    fun refreshIfStale() {
+    /** Total Eclipse (2026-12-03): when every league was last fetched, and each one. */
+    private var lastFullMillis: Long? = null
+    private val lastFetchedMillis = mutableMapOf<String, Long>()
+
+    /**
+     * Refreshes when stale: every 30 s while a game is on or starts within 20 minutes, otherwise
+     * every 5 minutes (as on the Apple TVs). Between full rounds only the busy leagues are asked
+     * (see [LiveTvSportsSchedule]); [leagueFilter] is the league chip shown, if one is.
+     */
+    fun refreshIfStale(leagueFilter: String? = null) {
         val state = _uiState.value
         if (state.isLoading) return
         val now = Clock.System.now().toEpochMilliseconds()
-        val maxAge = if (state.events.any { it.state == LiveTvSportsState.Live }) 60_000L else 5 * 60_000L
+        val maxAge = LiveTvSportsSchedule.pollIntervalMillis(state.events, now)
         if (state.hasLoaded && now - state.updatedAtMillis < maxAge) return
-        refresh()
+        refresh(full = false, leagueFilter = leagueFilter)
     }
 
-    fun refresh() {
+    /** [full]: every league (Retry, the first load); otherwise the schedule decides. */
+    fun refresh(full: Boolean = true, leagueFilter: String? = null) {
+        val previous = _uiState.value
+        val now = Clock.System.now()
+        val nowMillis = now.toEpochMilliseconds()
+        val round = if (full) {
+            LiveTvSportsSchedule.Round(liveTvSportsLeagues, full = true)
+        } else {
+            LiveTvSportsSchedule.round(
+                leagues = liveTvSportsLeagues,
+                events = previous.events,
+                hasLoaded = previous.hasLoaded,
+                nowMillis = nowMillis,
+                lastFullMillis = lastFullMillis,
+                lastFetchedMillis = lastFetchedMillis,
+                leagueFilter = leagueFilter,
+            )
+        }
+        // Nothing busy (or only leagues not shown): the games stay as they are.
+        if (round.leagues.isEmpty()) return
+        round.leagues.forEach { lastFetchedMillis[it.id] = nowMillis }
+        if (round.full) lastFullMillis = nowMillis
         job?.cancel()
-        _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+        _uiState.value = previous.copy(isLoading = true, errorMessage = null)
         job = scope.launch {
-            val now = Clock.System.now()
-            val range = espnDates(now.toEpochMilliseconds())
+            val range = espnDates(nowMillis)
+            val leagues = round.leagues
             val results = withContext(Dispatchers.Default) {
-                liveTvSportsLeagues.map { league ->
+                leagues.map { league ->
                     async {
                         try {
                             Result.success(fetchLeague(league, range))
@@ -176,9 +217,11 @@ object LiveTvSportsRepository {
                     }
                 }.awaitAll()
             }
-            val nowMillis = now.toEpochMilliseconds()
-            val events = results
-                .flatMap { it.getOrNull().orEmpty() }
+            val fetchedIds = leagues.filterIndexed { index, _ -> results[index].isSuccess }.mapTo(mutableSetOf()) { it.id }
+            val fetched = results.flatMap { it.getOrNull().orEmpty() }
+            // A partial round keeps the other leagues' games (and a failed league's last ones).
+            val pool = if (round.full) fetched else LiveTvSportsSchedule.merge(previous.events, fetched, fetchedIds)
+            val events = pool
                 .filter { event ->
                     when (event.state) {
                         LiveTvSportsState.Live -> true
@@ -190,13 +233,23 @@ object LiveTvSportsRepository {
                 .sortedWith(liveTvSportsEventOrder)
             val allFailed = results.isNotEmpty() && results.all { it.isFailure }
             val failures = results.mapIndexedNotNull { index, result ->
-                result.exceptionOrNull()?.let { "${liveTvSportsLeagues[index].label}: ${it.message ?: it::class.simpleName}" }
+                result.exceptionOrNull()?.let { "${leagues[index].label}: ${it.message ?: it::class.simpleName}" }
             }
-            val rawCount = results.sumOf { it.getOrNull()?.size ?: 0 }
+            val rawCount = fetched.size
             InAppLogger.info(
                 SPORTS_LOG_TAG,
-                "ESPN refresh: ${events.size} shown, $rawCount parsed, ${failures.size} leagues failed, range=${range.range}",
+                "ESPN ${if (round.full) "full" else "busy"} refresh (${leagues.joinToString(",") { it.id }}): " +
+                    "${events.size} shown, $rawCount parsed, ${failures.size} leagues failed, range=${range.range}",
             )
+            if (!round.full) {
+                // Between full rounds a failure keeps what's shown, without an error.
+                _uiState.value = previous.copy(
+                    isLoading = false,
+                    events = if (allFailed) previous.events else events,
+                    updatedAtMillis = nowMillis,
+                )
+                return@launch
+            }
             val emptyReason = when {
                 events.isNotEmpty() -> null
                 failures.isNotEmpty() -> failures.take(3).joinToString("\n")
@@ -206,7 +259,7 @@ object LiveTvSportsRepository {
                 isLoading = false,
                 hasLoaded = true,
                 errorMessage = emptyReason ?: if (allFailed) results.first().exceptionOrNull()?.message ?: "Network error" else null,
-                events = if (allFailed) _uiState.value.events else events,
+                events = if (allFailed) previous.events else events,
                 updatedAtMillis = nowMillis,
             )
         }
@@ -285,6 +338,8 @@ object LiveTvSportsRepository {
                 score = item.str("score"),
                 isHome = item.str("homeAway") == "home",
                 isWinner = (item["winner"] as? JsonPrimitive)?.contentOrNull == "true",
+                abbreviation = team?.str("abbreviation").orEmpty(),
+                color = team?.str("color"),
             )
         }.sortedBy { if (it.isHome) 1 else 0 }
         val broadcasts = buildList {
@@ -315,7 +370,7 @@ object LiveTvSportsRepository {
 private const val HOUR_MILLIS = 60L * 60L * 1000L
 private const val SPORTS_LOG_TAG = "LiveTvSports"
 
-private val liveTvSportsEventOrder = Comparator<LiveTvSportsEvent> { a, b ->
+internal val liveTvSportsEventOrder = Comparator<LiveTvSportsEvent> { a, b ->
     val rank = { event: LiveTvSportsEvent ->
         when (event.state) {
             LiveTvSportsState.Live -> 0
@@ -393,11 +448,16 @@ internal fun normalizeSportsName(value: String): String =
  * Finds playlist channels that probably carry [event]: channels named after both teams (event
  * channels many providers create per match) rank first, then channels whose name matches one of
  * ESPN's broadcaster names as a whole-word sequence.
+ *
+ * Total Eclipse (2026-12-03, as on the Apple TVs): [height] gives a channel's learned picture
+ * height (null when it never played here); among channels that match equally well, 4K, 1080p,
+ * 720p, unknown, then SD.
  */
 internal fun matchSportsChannels(
     event: LiveTvSportsEvent,
     channels: List<Pair<LiveTvChannel, String>>,
     limit: Int = 8,
+    height: (LiveTvChannel) -> Int? = { null },
 ): List<LiveTvChannel> {
     val teamKeys = event.competitors
         .map { normalizeSportsName(it.shortName).ifBlank { normalizeSportsName(it.name) } }
@@ -413,9 +473,13 @@ internal fun matchSportsChannels(
                 broadcastKeys.any { padded.contains(" $it ") } -> 1
                 else -> 0
             }
-            if (score > 0) channel to score else null
+            if (score > 0) Triple(channel, score, LiveTvChannelQuality.rank(height(channel))) else null
         }
-        .sortedWith(compareByDescending<Pair<LiveTvChannel, Int>> { it.second }.thenBy { it.first.name.length })
+        .sortedWith(
+            compareByDescending<Triple<LiveTvChannel, Int, Int>> { it.second }
+                .thenByDescending { it.third }
+                .thenBy { it.first.name.length },
+        )
         .take(limit)
         .map { it.first }
         .toList()
@@ -528,6 +592,7 @@ internal fun LazyListScope.liveTvSportsList(
     followedTeams: Set<String> = emptySet(),
     hideScores: Boolean = false,
     onToggleTeam: ((LiveTvSportsLeague, String) -> Unit)? = null,
+    qualityLabels: Map<String, String> = emptyMap(),
 ) {
     items(events, key = { "sports:${it.league.id}:${it.id}" }) { event ->
         LiveTvSportsEventCard(
@@ -538,6 +603,7 @@ internal fun LazyListScope.liveTvSportsList(
             followedTeams = followedTeams,
             hideScores = hideScores,
             onToggleTeam = onToggleTeam,
+            qualityLabels = qualityLabels,
         )
     }
 }
@@ -551,6 +617,7 @@ private fun LiveTvSportsEventCard(
     followedTeams: Set<String> = emptySet(),
     hideScores: Boolean = false,
     onToggleTeam: ((LiveTvSportsLeague, String) -> Unit)? = null,
+    qualityLabels: Map<String, String> = emptyMap(),
 ) {
     val tokens = MaterialTheme.nuvio
     Surface(
@@ -612,7 +679,11 @@ private fun LiveTvSportsEventCard(
                     horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
                 ) {
                     channels.forEach { channel ->
-                        LiveTvSportsChannelChip(channel = channel, onClick = { onChannelClick(channel) })
+                        LiveTvSportsChannelChip(
+                            channel = channel,
+                            quality = qualityLabels[channel.id],
+                            onClick = { onChannelClick(channel) },
+                        )
                     }
                 }
             } else if (event.state != LiveTvSportsState.Finished) {
@@ -697,26 +768,7 @@ private fun LiveTvSportsCompetitorRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier.size(26.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!competitor.logoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = competitor.logoUrl,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.SportsSoccer,
-                    contentDescription = null,
-                    tint = tokens.colors.textMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        LiveTvTeamLogo(competitor = competitor, size = 26.dp)
         Text(
             text = competitor.name,
             style = MaterialTheme.typography.titleSmall,
@@ -754,6 +806,7 @@ private fun LiveTvSportsCompetitorRow(
 private fun LiveTvSportsChannelChip(
     channel: LiveTvChannel,
     onClick: () -> Unit,
+    quality: String? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     Row(
@@ -797,5 +850,94 @@ private fun LiveTvSportsChannelChip(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
         )
+        // Total Eclipse (2026-12-03, as on the Apple TVs): the picture size seen when it last
+        // played here (none if never), an outlined pill like the guide's tags.
+        if (quality != null) {
+            Text(
+                text = quality,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.colors.textSecondary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .border(1.dp, tokens.colors.textMuted.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Total Eclipse (2026-12-03, as on the Apple TVs): a team's logo, or its initials in a circle of
+ * its colour when ESPN has none (some small schools) or it doesn't load.
+ */
+@Composable
+internal fun LiveTvTeamLogo(
+    competitor: LiveTvSportsCompetitor,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val url = competitor.logoUrl?.takeIf(String::isNotBlank)
+    var failed by remember(url) { mutableStateOf(false) }
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        if (url != null && !failed) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                onError = { failed = true },
+            )
+        } else {
+            val initials = liveTvTeamInitials(competitor)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(liveTvTeamColor(competitor.color) ?: MaterialTheme.nuvio.colors.surfaceCard),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (initials.isNotEmpty()) {
+                    Text(
+                        text = initials,
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = (size.value * if (initials.length > 2) 0.3f else 0.38f).sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun liveTvTeamColor(hex: String?): Color? {
+    val value = hex?.trim()?.removePrefix("#")?.takeIf { it.length == 6 }?.toLongOrNull(16) ?: return null
+    return Color(0xFF000000L or value)
+}
+
+/**
+ * Total Eclipse (2026-12-03, as on the Apple TVs): the game each logo-less channel shows (see
+ * [liveTvChannelGames]), for its tile. Provided by Live TV; empty elsewhere.
+ */
+internal val LocalLiveTvChannelGames = compositionLocalOf<Map<String, LiveTvSportsEvent>> { emptyMap() }
+
+/** The two teams' logos on a channel's tile, away first, as "at" reads. */
+@Composable
+internal fun LiveTvChannelGameLogo(
+    event: LiveTvSportsEvent,
+    modifier: Modifier = Modifier,
+) {
+    val away = event.competitors.firstOrNull { !it.isHome } ?: event.competitors.first()
+    val home = event.competitors.firstOrNull { it.isHome && it !== away } ?: event.competitors.last()
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        val logo = minOf(maxWidth * 0.42f, maxHeight * 0.8f)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(maxWidth * 0.04f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LiveTvTeamLogo(competitor = away, size = logo)
+            LiveTvTeamLogo(competitor = home, size = logo)
+        }
     }
 }

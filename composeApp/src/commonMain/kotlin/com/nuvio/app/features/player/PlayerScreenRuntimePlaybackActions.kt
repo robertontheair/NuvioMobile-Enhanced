@@ -47,6 +47,7 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
     }
     playbackSnapshotKey = playbackKey
     playbackSnapshotMark = TimeSource.Monotonic.markNow()
+    learnLiveChannelQuality(snapshot)
     val targetPositionMs = scrubbingPositionMs ?: return true
     if (!isScrubbingTimeline && (
             !snapshot.isLoading || snapshot.isEnded ||
@@ -56,6 +57,21 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
         scrubbingPositionMs = null
     }
     return true
+}
+
+/**
+ * Total Eclipse (2026-12-03, as on the Apple TVs): a live channel's decoded picture height, once
+ * it plays (and again when an adaptive stream steps up), for Sports' badges and channel order.
+ */
+private fun PlayerScreenRuntime.learnLiveChannelQuality(snapshot: PlayerPlaybackSnapshot) {
+    if (!isLiveTvPlayback || snapshot.isLoading || !snapshot.isPlaying) return
+    val height = snapshot.videoHeight
+    if (height <= 1) return
+    val channelId = activeVideoId?.takeIf { it.isNotBlank() } ?: return
+    if (liveQualityLearnedFor == channelId && height <= liveQualityLearnedHeight) return
+    liveQualityLearnedFor = channelId
+    liveQualityLearnedHeight = height
+    com.nuvio.app.features.livetv.LiveTvChannelQuality.learn(channelId, height)
 }
 
 internal val PlayerScreenRuntime.activePlaybackIdentity: String

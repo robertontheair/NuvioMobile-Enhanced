@@ -63,10 +63,22 @@ internal actual fun TotalEclipseMultiviewPane(
         load()
         InAppLogger.info(TAG, "pane opened ${channel.name}")
         var tries = 0
+        // Total Eclipse (2026-12-03, as on the Apple TVs' preview windows): the pane's picture
+        // height, once it plays (and again if it steps up), for Sports' badges and order.
+        var learnedHeight = 0
         while (isActive) {
             delay(2_000)
             val broken = runCatching { bridge.getErrorMessage().isNotBlank() || bridge.getIsEnded() }.getOrDefault(false)
-            if (!broken) continue
+            if (!broken) {
+                val height = runCatching {
+                    if (bridge.getIsPlaying() && !bridge.getIsLoading()) bridge.getVideoHeight() else 0
+                }.getOrDefault(0)
+                if (height > 1 && height > learnedHeight) {
+                    learnedHeight = height
+                    com.nuvio.app.features.livetv.LiveTvChannelQuality.learn(channel.id, height)
+                }
+                continue
+            }
             if (tries >= 5) { failed = true; return@LaunchedEffect }
             tries++
             InAppLogger.info(TAG, "pane ${channel.name} dropped; reopening ($tries/5)")

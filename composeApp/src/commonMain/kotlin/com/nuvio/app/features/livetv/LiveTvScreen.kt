@@ -412,26 +412,68 @@ fun LiveTvScreen(
 
     // Sports -----------------------------------------------------------------------------------
     // Total Eclipse: only while Live TV is on screen.
+    // Total Eclipse (2026-12-03): between full rounds only the league chip shown is asked.
+    val sportsLeagueFilter by androidx.compose.runtime.rememberUpdatedState(
+        sportsFilter.takeIf { id -> liveTvSportsLeagues.any { it.id == id } },
+    )
     com.nuvio.app.core.ui.ScreenActivityEffect(section) { active ->
         if (!active || section != LiveTvSection.Sports) return@ScreenActivityEffect
         while (true) {
-            LiveTvSportsRepository.refreshIfStale()
-            delay(30_000L)
+            LiveTvSportsRepository.refreshIfStale(sportsLeagueFilter)
+            delay(LiveTvSportsSchedule.BUSY_POLL_MILLIS)
         }
     }
+    // Total Eclipse (2026-12-03): picture sizes learned when channels played; sharper first.
+    LaunchedEffect(Unit) { LiveTvChannelQuality.load() }
+    val channelHeights by LiveTvChannelQuality.heights.collectAsStateWithLifecycle()
     val sportsMatches by produceState(
         initialValue = emptyMap<String, List<LiveTvChannel>>(),
         sportsState.events,
         uiState.channels,
         section == LiveTvSection.Sports,
+        channelHeights,
     ) {
         if (section != LiveTvSection.Sports) return@produceState
+        val heights = channelHeights
         value = withContext(Dispatchers.Default) {
             val normalized = uiState.channels.map { it to normalizeSportsName(it.name) }
             sportsState.events.associate { event ->
-                "${event.league.id}:${event.id}" to matchSportsChannels(event, normalized)
+                "${event.league.id}:${event.id}" to matchSportsChannels(event, normalized) { heights[it.id] }
             }
         }
+    }
+    val sportsQualityLabels = remember(sportsMatches, channelHeights) {
+        if (channelHeights.isEmpty()) emptyMap()
+        else sportsMatches.values.flatten().mapNotNull { channel ->
+            LiveTvChannelQuality.label(channelHeights[channel.id])?.let { channel.id to it }
+        }.toMap()
+    }
+    // Total Eclipse (2026-12-03, as on the Apple TVs): event channels without a logo show the
+    // game's two team logos. Scores already fetched are used; with such channels in the
+    // lineup, one refresh when Live TV shows (the usual 30 s / 5 min staleness applies).
+    val channelGames by produceState(
+        initialValue = emptyMap<String, LiveTvSportsEvent>(),
+        sportsState.events,
+        uiState.channels,
+        uiState.epgPrograms,
+        epgNowMillis / 60_000L,
+    ) {
+        val channels = uiState.channels
+        val programs = uiState.epgPrograms
+        val now = epgNowMillis
+        value = withContext(Dispatchers.Default) {
+            liveTvChannelGames(sportsState.events, channels) { channel ->
+                programs[channel.id]?.currentProgram(now)?.title
+            }
+        }
+    }
+    val hasLogolessEventChannels = remember(uiState.channels) {
+        uiState.channels.any {
+            it.logoUrl.isNullOrBlank() && it.group == com.nuvio.app.totaleclipse.TotalEclipseLiveGroups.LIVE_EVENTS
+        }
+    }
+    com.nuvio.app.core.ui.ScreenActivityEffect(hasLogolessEventChannels) { active ->
+        if (active && hasLogolessEventChannels) LiveTvSportsRepository.refreshIfStale()
     }
     val sportsLeagues = remember(sportsState.events) {
         val present = sportsState.events.map { it.league.id }.toSet()
@@ -589,6 +631,7 @@ fun LiveTvScreen(
         !(!uiState.errorMessage.isNullOrBlank() && uiState.channels.isEmpty()) &&
         uiState.channels.isNotEmpty()
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalLiveTvChannelGames provides channelGames) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val gridColumns = ((maxWidth - LiveTvScreenHorizontalPadding * 2) / LiveTvGridMinCellWidth)
         .toInt()
@@ -861,6 +904,7 @@ fun LiveTvScreen(
                         onToggleTeam = { league, team ->
                             com.nuvio.app.totaleclipse.TotalEclipseSportsPrefs.toggleTeam(league.id, team)
                         },
+                        qualityLabels = sportsQualityLabels,
                     )
                 }
             } else if (uiState.hasPlaylist && section == LiveTvSection.OnDemand) {
@@ -1061,6 +1105,7 @@ fun LiveTvScreen(
                 onDismiss = { seriesSheetItemId = null },
             )
         }
+    }
     }
 }
 
@@ -1861,11 +1906,14 @@ private fun ChannelLogo(
             },
         )
 
+    val game = LocalLiveTvChannelGames.current[channel.id]
     Box(
         modifier = boxModifier,
         contentAlignment = Alignment.Center,
     ) {
-        if (!channel.logoUrl.isNullOrBlank()) {
+        if (channel.logoUrl.isNullOrBlank() && game != null) {
+            LiveTvChannelGameLogo(event = game, modifier = Modifier.fillMaxSize().padding(6.dp))
+        } else if (!channel.logoUrl.isNullOrBlank()) {
             AsyncImage(
                 model = channel.logoUrl,
                 contentDescription = channel.name,

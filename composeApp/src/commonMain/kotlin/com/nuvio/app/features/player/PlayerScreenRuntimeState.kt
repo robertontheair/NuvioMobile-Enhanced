@@ -191,6 +191,12 @@ internal class PlayerScreenRuntime(
     var totalEclipseRatingShown by mutableStateOf(false)
     /** Total Eclipse: the last position seen playing (an error can reset the snapshot to 0). */
     var lastPlayingPositionMs = 0L
+    /**
+     * Total Eclipse (2026-12-03): the live channel whose picture height this play recorded
+     * (LiveTvChannelQuality), and that height: an adaptive stream that steps up records again.
+     */
+    var liveQualityLearnedFor: String? = null
+    var liveQualityLearnedHeight = 0
     /** Total Eclipse: when this title last moved to another source part way through. */
     var midPlaybackSwitches = 0
     var isScrubbingTimeline by mutableStateOf(false)

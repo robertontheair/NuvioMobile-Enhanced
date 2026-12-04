@@ -176,7 +176,11 @@ private fun LiveTvGuideRow(
                     .background(tokens.colors.surfaceCard),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!channel.logoUrl.isNullOrBlank()) {
+                // Total Eclipse (2026-12-03): an event channel without a logo shows its game's teams.
+                val game = LocalLiveTvChannelGames.current[channel.id]
+                if (channel.logoUrl.isNullOrBlank() && game != null) {
+                    LiveTvChannelGameLogo(event = game, modifier = Modifier.fillMaxSize().padding(2.dp))
+                } else if (!channel.logoUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = channel.logoUrl,
                         contentDescription = channel.name,
