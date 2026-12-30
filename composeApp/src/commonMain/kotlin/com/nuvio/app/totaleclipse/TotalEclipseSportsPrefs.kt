@@ -3,6 +3,7 @@ package com.nuvio.app.totaleclipse
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.livetv.LiveTvSportsFollows
 import com.nuvio.app.features.livetv.LiveTvSportsRepository
+import com.nuvio.app.features.livetv.hasTeams
 import com.nuvio.app.features.livetv.liveTvSportsLeague
 import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.CancellationException
