@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,11 @@ import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Flag
@@ -36,7 +40,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.SkipNext
@@ -60,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -186,17 +190,18 @@ internal fun PlayerControlActions(
     metrics: PlayerLayoutMetrics,
     resizeMode: PlayerResizeMode,
     onSubtitleClick: () -> Unit,
+    onSubtitleLongClick: (() -> Unit)? = null,
     onAudioClick: () -> Unit,
     onSourcesClick: (() -> Unit)?,
     onEpisodesClick: (() -> Unit)?,
     onChaptersClick: (() -> Unit)? = null,
     onNextEpisodeClick: (() -> Unit)?,
+    onLiveChannelsClick: (() -> Unit)? = null,
+    onMatchDetailsClick: (() -> Unit)? = null,
     onSpeedClick: () -> Unit,
     speedPickerVisible: Boolean = false,
     onSpeedSelected: (Float) -> Unit = {},
     onSpeedPickerDismiss: () -> Unit = {},
-    nightModeEnabled: Boolean = false,
-    onNightModeClick: (() -> Unit)? = null,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
     onOpenInExternalPlayer: (() -> Unit)?,
@@ -208,6 +213,7 @@ internal fun PlayerControlActions(
     onInfoClick: (() -> Unit)? = null,
     onRateClick: (() -> Unit)? = null,
     userRating: Int? = null,
+    sleepTimer: PlayerSleepTimerControl? = null,
     onInteraction: () -> Unit,
 ) {
     val availableActions = buildMap<PlayerToolbarButton, PlayerControlAction> {
@@ -239,6 +245,18 @@ internal fun PlayerControlActions(
                 icon = Icons.Rounded.SkipNext, iconSize = 40.dp,
             )
         }
+        onLiveChannelsClick?.let {
+            this[PlayerToolbarButton.LIVE_CHANNELS] = PlayerControlAction(
+                stringResource(Res.string.compose_player_channels), it,
+                icon = Icons.Rounded.Tv,
+            )
+        }
+        onMatchDetailsClick?.let {
+            this[PlayerToolbarButton.MATCH_DETAILS] = PlayerControlAction(
+                stringResource(Res.string.player_match_details), it,
+                icon = Icons.Rounded.Leaderboard,
+            )
+        }
         // Total Eclipse: no Speed on live channels, or where the TVs hide it (Mark).
         if (com.nuvio.app.totaleclipse.LocalTotalEclipseLiveZap.current == null &&
             !com.nuvio.app.totaleclipse.TotalEclipsePlayerPrefs.hidesSpeed
@@ -262,6 +280,7 @@ internal fun PlayerControlActions(
         if (com.nuvio.app.totaleclipse.LocalTotalEclipseLiveZap.current == null) this[PlayerToolbarButton.SUBTITLES] = PlayerControlAction(
             stringResource(Res.string.compose_player_subtitles), onSubtitleClick,
             painter = appIconPainter(AppIconResource.PlayerSubtitles),
+            onLongClick = onSubtitleLongClick,
         )
         onChaptersClick?.let {
             this[PlayerToolbarButton.CHAPTERS] = PlayerControlAction(
@@ -273,16 +292,6 @@ internal fun PlayerControlActions(
             stringResource(Res.string.compose_player_audio), onAudioClick,
             painter = appIconPainter(AppIconResource.PlayerAudioFilled),
         )
-        onNightModeClick?.let {
-            this[PlayerToolbarButton.NIGHT_MODE] = PlayerControlAction(
-                "${stringResource(Res.string.player_night_mode)} ${
-                    stringResource(if (nightModeEnabled) Res.string.player_night_mode_on else Res.string.player_night_mode_off)
-                }",
-                it,
-                icon = Icons.Rounded.NightsStay,
-                tint = if (nightModeEnabled) MaterialTheme.colorScheme.primary else Color.White,
-            )
-        }
         onQualityClick?.let {
             this[PlayerToolbarButton.QUALITY] = PlayerControlAction(
                 qualityLabel?.takeIf { label -> label.isNotBlank() }
@@ -349,6 +358,14 @@ internal fun PlayerControlActions(
                 icon = Icons.Rounded.Tune,
             )
         }
+        sleepTimer?.let {
+            this[PlayerToolbarButton.SLEEP_TIMER] = PlayerControlAction(
+                sleepTimerLabel(it), it.onClick,
+                icon = Icons.Rounded.Bedtime,
+                tint = sleepTimerTint(it),
+                popup = { PlayerSleepTimerPopup(it) },
+            )
+        }
         onSubmitIntroClick?.let {
             this[PlayerToolbarButton.SUBMIT_INTRO] = PlayerControlAction(
                 stringResource(Res.string.submit_intro_action), it,
@@ -402,6 +419,12 @@ internal fun PlayerControlActions(
                                     painter = action.painter,
                                     iconSize = action.iconSize,
                                     tint = action.tint,
+                                    onLongClick = action.onLongClick?.let { longClick ->
+                                        {
+                                            onInteraction()
+                                            longClick()
+                                        }
+                                    },
                                 )
                                 action.popup?.invoke()
                             }
@@ -450,13 +473,41 @@ private fun PlayerAction(
     painter: Painter? = null,
     iconSize: Dp = 24.dp,
     tint: Color = Color.White,
+    onLongClick: (() -> Unit)? = null,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        if (painter != null) {
-            Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
-        } else if (icon != null) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
+    if (onLongClick != null) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerActionIcon(description, icon, painter, iconSize, tint)
         }
+        return
+    }
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        PlayerActionIcon(description, icon, painter, iconSize, tint)
+    }
+}
+
+@Composable
+private fun PlayerActionIcon(
+    description: String,
+    icon: ImageVector?,
+    painter: Painter?,
+    iconSize: Dp,
+    tint: Color,
+) {
+    if (painter != null) {
+        Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
+    } else if (icon != null) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -475,11 +526,15 @@ internal fun playerControlActions(
     onChaptersClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
     onSpeedClick: () -> Unit,
+    speedPickerVisible: Boolean,
+    onSpeedSelected: (Float) -> Unit,
+    onSpeedPickerDismiss: () -> Unit,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
     onOpenInExternalPlayer: (() -> Unit)?,
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
+    onSubtitleLongClick: (() -> Unit)? = null,
 ): List<PlayerControlAction> =
     listOfNotNull(
         onNextEpisodeClick?.let {
@@ -491,6 +546,7 @@ internal fun playerControlActions(
         if (com.nuvio.app.totaleclipse.LocalTotalEclipseLiveZap.current == null) PlayerControlAction(
             stringResource(Res.string.compose_player_subtitles), onSubtitleClick,
             painter = appIconPainter(AppIconResource.PlayerSubtitles),
+            onLongClick = onSubtitleLongClick,
         ) else null,
         PlayerControlAction(
             stringResource(Res.string.compose_player_audio), onAudioClick,
@@ -517,6 +573,14 @@ internal fun playerControlActions(
         PlayerControlAction(
             "${stringResource(Res.string.compose_player_speed)} ${formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed)}",
             onSpeedClick, icon = Icons.Rounded.Speed,
+            popup = {
+                PlayerSpeedPopup(
+                    visible = speedPickerVisible,
+                    currentSpeed = playbackSnapshot.playbackSpeed,
+                    onSpeedSelected = onSpeedSelected,
+                    onDismiss = onSpeedPickerDismiss,
+                )
+            },
         ),
         PlayerControlAction(
             stringResource(resizeMode.labelRes), onResizeModeClick,
@@ -554,4 +618,5 @@ internal data class PlayerControlAction(
     val iconSize: Dp = 24.dp,
     val popup: (@Composable () -> Unit)? = null,
     val tint: Color = Color.White,
+    val onLongClick: (() -> Unit)? = null,
 )

@@ -39,13 +39,35 @@ internal object TotalEclipseProgrammeKind {
         val normalizedRating = rating?.let(::normalizedRating)
         val adult = "adults only" in cats || "erotic" in cats
         if ("movie" in cats && !adult) flags = flags or MOVIE
-        if (cats.any { it in sportCategories }) flags = flags or SPORTS
+        if (cats.any { it in sportCategories } || (categories.isEmpty() && title != null && opensWithSport(title))) flags = flags or SPORTS
         if (cats.any { it in newsCategories }) flags = flags or NEWS
         if ("children" in cats || ("animated" in cats && normalizedRating in kidsRatings)) flags = flags or KIDS
         if (premiere && !previouslyShown) flags = flags or NEW
         // HBO, TCM, Showtime, Starz, Cinemax… carry no categories in this guide.
         if (categories.isEmpty() && looksLikeMovie(title, minutes, episodeNum, subtitle, descriptionHead)) flags = flags or MOVIE
         return flags
+    }
+
+    private val sportNames = setOf(
+        "basketball", "hockey", "baseball", "soccer", "fútbol", "futbol", "volleyball", "boxing", "cricket", "tennis",
+        "lacrosse", "softball", "rugby", "football", "nfl", "cfl", "xfl", "ufl", "nba", "wnba", "ncaab", "nhl", "ahl",
+        "mlb", "mls", "nwsl", "uefa", "fifa", "bundesliga", "efl", "ufc", "mma", "bellator", "pfl", "t20", "odi", "atp",
+        "wta", "pll",
+    )
+    private val sportPhrases = listOf(
+        "g league", "premier league", "la liga", "liga mx", "serie a", "ligue 1", "champions league", "europa league",
+        "fa cup",
+    )
+
+    /**
+     * "NFL Football: Bengals at Colts", "NBA Basketball : …": a sport before the first colon, for
+     * listings the provider gives no category (HomeTV HomeTVTeams.opensWithSport).
+     */
+    fun opensWithSport(title: String): Boolean {
+        val colon = title.indexOf(':')
+        if (colon < 0 || colon > 60 || !title.startsWith(": ", colon)) return false
+        val label = title.substring(0, colon).lowercase()
+        return label.split(' ').any { it in sportNames } || sportPhrases.any { it in label }
     }
 
     /** "TVPG" → "TV-PG"; other scales as given. */
@@ -223,8 +245,7 @@ internal fun liveSportsNow(
         }
     }
     // Total Eclipse: games with a team you follow first, live then coming up.
-    com.nuvio.app.totaleclipse.TotalEclipseSportsPrefs.load()
-    val teams = com.nuvio.app.totaleclipse.TotalEclipseSportsPrefs.teams.value
+    val teams = com.nuvio.app.totaleclipse.TotalEclipseSportsPrefs.followedNames()
     fun mine(t: Triple<LiveTvChannel, Long, String>) =
         if (com.nuvio.app.totaleclipse.TotalEclipseSportsPrefs.titleMentionsFollowed(t.third, teams)) 0 else 1
     val seen = HashSet<String>()

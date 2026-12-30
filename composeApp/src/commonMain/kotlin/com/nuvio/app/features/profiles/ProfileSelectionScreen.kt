@@ -86,6 +86,7 @@ fun ProfileSelectionScreen(
     contentVisible: Boolean = true,
     onSignInWithAccount: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    startupUnlockProfileIndex: Int? = null,
 ) {
     val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()

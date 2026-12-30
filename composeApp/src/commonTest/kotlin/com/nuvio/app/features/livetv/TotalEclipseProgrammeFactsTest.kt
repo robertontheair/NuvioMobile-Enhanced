@@ -33,4 +33,22 @@ class TotalEclipseProgrammeFactsTest {
         assertEquals("S2 E3", fromDesc.episode)
         assertEquals("Homecoming", fromDesc.title)
     }
+
+    @Test
+    fun sportsWithoutACategory() {
+        fun sports(title: String, categories: List<String> = emptyList()) = TotalEclipseProgrammeKind.classify(
+            categories, premiere = false, previouslyShown = false, rating = null, episodeNum = null, subtitle = null,
+            descriptionHead = null, title = title, minutes = 180.0,
+        ) and TotalEclipseProgrammeKind.SPORTS != 0
+        for (title in listOf(
+            "NFL Football: Cincinnati Bengals at Indianapolis Colts",
+            "NBA Basketball : Memphis Grizzlies at Charlotte Hornets",
+            "Premier League Soccer: Arsenal vs. Everton",
+            "UEFA Champions League: Inter v Bayern",
+        )) kotlin.test.assertTrue(sports(title), title)
+        for (title in listOf("Mission: Impossible", "Star Trek: Picard", "Football", "Snowball: A Tale", "NFL:Live")) {
+            kotlin.test.assertFalse(sports(title), title)
+        }
+        kotlin.test.assertFalse(sports("Football: A Film", listOf("Movie")), "a category from the provider wins")
+    }
 }

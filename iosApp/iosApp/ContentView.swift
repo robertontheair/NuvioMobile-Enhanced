@@ -28,6 +28,7 @@ private enum NuvioComposeHost {
         disablesInteractiveContentPopGesture: Bool = false,
         passesThroughEmptyNavigationBarAreas: Bool = false,
         hidesContainingTabBar: Bool = false,
+        ignoresSideSafeArea: Bool = false,
         verticalBar: VerticalBar? = nil,
         hinge: Hinge? = nil,
         onTabBarControllerAvailable: ((UITabBarController) -> Void)? = nil
@@ -40,6 +41,7 @@ private enum NuvioComposeHost {
             disablesInteractiveContentPopGesture: disablesInteractiveContentPopGesture,
             passesThroughEmptyNavigationBarAreas: passesThroughEmptyNavigationBarAreas,
             hidesContainingTabBar: hidesContainingTabBar,
+            ignoresSideSafeArea: ignoresSideSafeArea,
             verticalBar: verticalBar,
             hinge: hinge,
             onTabBarControllerAvailable: onTabBarControllerAvailable
@@ -53,6 +55,7 @@ final class RootComposeViewController: UIViewController {
     private let disablesInteractiveContentPopGesture: Bool
     private let passesThroughEmptyNavigationBarAreas: Bool
     private let hidesContainingTabBar: Bool
+    private let ignoresSideSafeArea: Bool
     private let hinge: Hinge?
     private let onTabBarControllerAvailable: ((UITabBarController) -> Void)?
     private var immersiveSystemUIObserver: NSObjectProtocol?
@@ -68,6 +71,7 @@ final class RootComposeViewController: UIViewController {
         disablesInteractiveContentPopGesture: Bool,
         passesThroughEmptyNavigationBarAreas: Bool = false,
         hidesContainingTabBar: Bool,
+        ignoresSideSafeArea: Bool,
         verticalBar: VerticalBar?,
         hinge: Hinge?,
         onTabBarControllerAvailable: ((UITabBarController) -> Void)?
@@ -77,6 +81,7 @@ final class RootComposeViewController: UIViewController {
         self.disablesInteractiveContentPopGesture = disablesInteractiveContentPopGesture
         self.passesThroughEmptyNavigationBarAreas = passesThroughEmptyNavigationBarAreas
         self.hidesContainingTabBar = hidesContainingTabBar
+        self.ignoresSideSafeArea = ignoresSideSafeArea
         self.verticalBar = verticalBar
         self.hinge = hinge
         self.onTabBarControllerAvailable = onTabBarControllerAvailable
@@ -165,7 +170,13 @@ final class RootComposeViewController: UIViewController {
     private func updateVerticalBar() {
         let insets = verticalBarInsets
         if let verticalBar {
-            verticalBar.update(start: Double(insets.leading), end: Double(insets.trailing))
+            let safeArea = sideSafeAreaInsets
+            verticalBar.update(
+                start: Double(insets.leading),
+                end: Double(insets.trailing),
+                safeStart: Double(safeArea.leading),
+                safeEnd: Double(safeArea.trailing)
+            )
         } else {
             leadingConstraint?.constant = insets.leading
             trailingConstraint?.constant = -insets.trailing
@@ -184,6 +195,18 @@ final class RootComposeViewController: UIViewController {
         default:
             return .zero
         }
+    }
+
+    private var sideSafeAreaInsets: NSDirectionalEdgeInsets {
+        guard !ignoresSideSafeArea else { return .zero }
+        let insets = view.safeAreaInsets
+        let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return NSDirectionalEdgeInsets(
+            top: 0,
+            leading: isRightToLeft ? insets.right : insets.left,
+            bottom: 0,
+            trailing: isRightToLeft ? insets.left : insets.right
+        )
     }
 
     override var childForHomeIndicatorAutoHidden: UIViewController? {
@@ -518,10 +541,16 @@ enum NuvioAppTab: String, CaseIterable, Hashable {
     /// Movies / Shows replace Home, and Search is a button on them.
     static let barOrder: [NuvioAppTab] = [.movies, .shows, .liveTv, .library, .settings]
 
+    static let sportsHubOnlyKey = "NuvioLiveTvNavigationSportsHubOnly"
+
+    static var isSportsHubOnly: Bool {
+        UserDefaults.standard.bool(forKey: sportsHubOnlyKey)
+    }
+
     var fallbackTitle: String {
         switch self {
         case .liveTv:
-            return "Live TV"
+            return Self.isSportsHubOnly ? "SportsHub" : "Live TV"
         default:
             return String(localized: String.LocalizationValue(rawValue))
         }
@@ -547,7 +576,7 @@ enum NuvioAppTab: String, CaseIterable, Hashable {
         case .home: return "NuvioTabHome"
         case .search: return "NuvioTabSearch"
         case .library: return "NuvioTabLibrary"
-        case .liveTv: return "NuvioTabLiveTv"
+        case .liveTv: return Self.isSportsHubOnly ? "NuvioTabSportsHub" : "NuvioTabLiveTv"
         case .settings: return "NuvioTabProfile"
         }
     }
@@ -559,7 +588,7 @@ enum NuvioAppTab: String, CaseIterable, Hashable {
         case .home: return "house.fill"
         case .search: return "magnifyingglass"
         case .library: return "rectangle.stack.fill"
-        case .liveTv: return "tv.fill"
+        case .liveTv: return Self.isSportsHubOnly ? "sportscourt.fill" : "tv.fill"
         case .settings: return "person.crop.circle.fill"
         }
     }
@@ -1054,6 +1083,7 @@ final class AppNavigationCoordinator: ObservableObject {
     @Published private(set) var tabBarBehavior: NuvioTabBarBehavior = NuvioTabBarBehavior.current()
     @Published private(set) var isSelectedTabAtRoot = true
     @Published private(set) var isLiveTvTabVisible = false
+    @Published private(set) var isSportsHubOnly = NuvioAppTab.isSportsHubOnly
     @Published private var localizedTabTitles: [NuvioAppTab: String] = [:]
     @Published private(set) var localizedSwitchProfileTitle = ""
     @Published private(set) var localizedAddProfileTitle = ""
@@ -1173,6 +1203,9 @@ final class AppNavigationCoordinator: ObservableObject {
     }
 
     func reloadLiveTvTabVisibility() {
+        if isSportsHubOnly != NuvioAppTab.isSportsHubOnly {
+            isSportsHubOnly = NuvioAppTab.isSportsHubOnly
+        }
         let visible = UserDefaults.standard.bool(forKey: Self.liveTvTabVisibleKey)
         guard isLiveTvTabVisible != visible else { return }
         if !visible && selectedTab == .liveTv {
@@ -1207,7 +1240,8 @@ final class AppNavigationCoordinator: ObservableObject {
     }
 
     func title(for tab: NuvioAppTab) -> String {
-        localizedTabTitles[tab] ?? tab.fallbackTitle
+        guard tab != .liveTv else { return tab.fallbackTitle }
+        return localizedTabTitles[tab] ?? tab.fallbackTitle
     }
 
     func updateTabTitles(
@@ -1224,7 +1258,6 @@ final class AppNavigationCoordinator: ObservableObject {
             .home: home,
             .search: search,
             .library: library,
-            .liveTv: NuvioAppTab.liveTv.fallbackTitle,
             .settings: profile,
         ]
         localizedSwitchProfileTitle = switchProfile
@@ -1401,6 +1434,7 @@ struct DetailComposeView: UIViewControllerRepresentable {
     let usesTabletFloatingTabBar: Bool
     let coordinator: TabNavigationCoordinator
     let appCoordinator: AppNavigationCoordinator
+    let libraryToolbarItem: LibraryToolbarItem
 
     func makeUIViewController(context: Context) -> UIViewController {
         if route is PlayerRoute {
@@ -1450,12 +1484,14 @@ struct DetailComposeView: UIViewControllerRepresentable {
             useNativeTabBar: usesNativeTabBar,
             useTabletFloatingTabBar: usesTabletFloatingTabBar,
             verticalBar: verticalBar,
-            hinge: hinge
+            hinge: hinge,
+            libraryToolbarItem: libraryToolbarItem
         )
         return NuvioComposeHost.wrap(
             controller,
             disablesInteractiveContentPopGesture: true,
             passesThroughEmptyNavigationBarAreas: true,
+            ignoresSideSafeArea: route is PlayerRoute,
             verticalBar: verticalBar,
             hinge: route is PlayerRoute ? hinge : nil
         )
@@ -1610,6 +1646,7 @@ private struct DetailDestinationView: View {
     let usesTabletFloatingTabBar: Bool
     @ObservedObject var coordinator: TabNavigationCoordinator
     @ObservedObject var appCoordinator: AppNavigationCoordinator
+    @StateObject private var libraryToolbar = LibraryToolbarModel()
 
     private var toolbarActions: [NativeToolbarAction] {
         _ = toolbarStore.version
@@ -1635,7 +1672,8 @@ private struct DetailDestinationView: View {
                 usesNativeTabBar: usesNativeTabBar,
                 usesTabletFloatingTabBar: usesTabletFloatingTabBar,
                 coordinator: coordinator,
-                appCoordinator: appCoordinator
+                appCoordinator: appCoordinator,
+                libraryToolbarItem: libraryToolbar.item
             )
             .ignoresSafeArea(
                 .all,
@@ -1667,6 +1705,18 @@ private struct DetailDestinationView: View {
                     }
                 }
             }
+            if libraryToolbar.isVisible {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        libraryToolbar.item.toggle()
+                    } label: {
+                        Label(
+                            libraryToolbar.label,
+                            image: libraryToolbar.isSaved ? "Bookmark" : "Add"
+                        )
+                    }
+                }
+            }
         }
         .toolbar(
             usesNativeTabBar &&
@@ -1695,6 +1745,23 @@ private struct DetailDestinationView: View {
             content.navigationSubtitle(wrapper.route.subtitle ?? "")
         } else {
             content
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private final class LibraryToolbarModel: ObservableObject {
+    let item = LibraryToolbarItem()
+    @Published private(set) var isVisible = false
+    @Published private(set) var isSaved = false
+    @Published private(set) var label = ""
+
+    init() {
+        item.observe { [weak self] in
+            guard let self else { return }
+            isVisible = item.isVisible
+            isSaved = item.isSaved
+            label = item.label
         }
     }
 }
@@ -2093,7 +2160,7 @@ struct NativeNavContentView: View {
                             )
                             .id(
                                 "\(tab.rawValue)-\(iconStore.revision)-" +
-                                    "\(appCoordinator.selectedTab == tab)"
+                                    "\(appCoordinator.selectedTab == tab)-\(appCoordinator.isSportsHubOnly)"
                             )
                         }
                     }
@@ -2131,7 +2198,7 @@ struct NativeNavContentView: View {
                             )
                             .id(
                                 "\(tab.rawValue)-\(iconStore.revision)-" +
-                                    "\(appCoordinator.selectedTab == tab)"
+                                    "\(appCoordinator.selectedTab == tab)-\(appCoordinator.isSportsHubOnly)"
                             )
                         }
                     }

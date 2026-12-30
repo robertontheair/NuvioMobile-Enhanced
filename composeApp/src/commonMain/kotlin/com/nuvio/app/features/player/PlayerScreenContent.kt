@@ -49,6 +49,7 @@ import nuvio.composeapp.generated.resources.parental_severity_severe
 import nuvio.composeapp.generated.resources.parental_violence
 import nuvio.composeapp.generated.resources.compose_player_tba
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.background.LocalAppGlass
 import com.nuvio.app.core.ui.glass.LocalLiquidGlassBackdrop
 import com.nuvio.app.core.ui.glass.isLiquidGlassSupported
 
@@ -134,8 +135,8 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
         runtime.gestureController = if (runtime.isMiniPresentation) {
             null
         } else {
-            // Total Eclipse: never set the screen to a saved brightness when playback starts.
-            rememberPlayerGestureController(restoreBrightness = false)
+            // Total Eclipse: no brightness swipes, and never a saved brightness when playback starts.
+            rememberPlayerGestureController(touchGesturesEnabled = false, rememberBrightness = false)
         }
         runtime.playerSettingsUiState = playerSettingsUiState
         runtime.p2pSettingsUiState = p2pSettingsUiState
@@ -228,6 +229,7 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
             ),
             LocalPlayerControlGlassEnabled provides playerSettingsUiState.playerControlGlassEnabled,
             LocalPlayerAvoidDisplayCutout provides playerSettingsUiState.avoidDisplayCutout,
+            LocalAppGlass provides null,
         ) {
             runtime.RenderPlayerRuntimeUi(
                 partyPanelWidth = partyPanelWidth,

@@ -92,7 +92,7 @@ class LiveTvChannelQualityTest {
     )
 
     private fun match(event: LiveTvSportsEvent, channels: List<LiveTvChannel>, heights: Map<String, Int>) =
-        matchSportsChannels(event, channels.map { it to normalizeSportsName(it.name) }) { heights[it.id] }.map { it.id }
+        LiveTvSportsMatcher(channels, emptyMap()) { heights[it.id] }.match(listOf(event))[event.key].orEmpty().map { it.channel.id }
 
     @Test
     fun sharperChannelsFirstAmongEquals() {

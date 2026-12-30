@@ -15,6 +15,7 @@ data class LiveTvChannel(
     val stalkerCommand: String? = null,
     val epgId: String? = null,
     val drm: PlaybackDrm? = null,
+    val catchup: LiveTvCatchup? = null,
 )
 
 data class LiveTvEpgProgram(
@@ -89,6 +90,7 @@ data class LiveTvUiState(
     val lastWatchedChannelId: String? = null,
     val recentChannelIds: List<String> = emptyList(),
     val isChannelGridEnabled: Boolean = false,
+    val toggledChannelGroups: Set<String> = emptySet(),
     val isNavigationEnabled: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -103,5 +105,8 @@ data class LiveTvUiState(
             stalkerSettings.isConfigured || xtreamSettings.isConfigured
 
     val showInNavigation: Boolean
-        get() = hasPlaylist && isNavigationEnabled
+        get() = isNavigationEnabled
+
+    val isSportsHubOnly: Boolean
+        get() = !hasPlaylist
 }

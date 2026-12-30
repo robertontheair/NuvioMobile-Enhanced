@@ -55,6 +55,7 @@ object LiveTvRepository {
             lastWatchedChannelId = LiveTvStorage.loadLastWatchedChannelId(),
             recentChannelIds = loadRecentChannelIds(),
             isChannelGridEnabled = LiveTvStorage.loadChannelViewMode() == "grid",
+            toggledChannelGroups = LiveTvStorage.loadToggledChannelGroupsBlob().orEmpty().lineSequence().filter(String::isNotBlank).toSet(),
             isNavigationEnabled = LiveTvStorage.loadNavigationEnabled() ?: true,
             epgSources = decodeEpgSources(LiveTvStorage.loadEpgSourcesBlob().orEmpty()),
             isEpgAutoDetectEnabled = LiveTvStorage.loadEpgAutoDetectEnabled() ?: true,
@@ -680,6 +681,13 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(recentChannelIds = recents)
     }
 
+    fun toggleChannelGroup(key: String) {
+        ensureLoaded()
+        val toggled = _uiState.value.toggledChannelGroups.let { if (key in it) it - key else it + key }
+        LiveTvStorage.saveToggledChannelGroupsBlob(toggled.joinToString("\n"))
+        _uiState.value = _uiState.value.copy(toggledChannelGroups = toggled)
+    }
+
     fun clearRecentChannels() {
         ensureLoaded()
         _uiState.value.recentChannelIds.forEach {
@@ -733,7 +741,11 @@ object LiveTvRepository {
             .toList()
 
     private fun publishNavigationVisibility() {
-        LiveTvStorage.publishNavigationVisibility(_uiState.value.showInNavigation)
+        val state = _uiState.value
+        LiveTvStorage.publishNavigationVisibility(
+            visible = state.showInNavigation,
+            sportsHubOnly = state.isSportsHubOnly,
+        )
     }
 
     private fun loadSavedPlaylists(): List<LiveTvPlaylist> {
@@ -862,6 +874,7 @@ internal fun parseM3uPlaylist(
                         streamType = pendingStreamType,
                         epgId = info?.epgId?.takeIf(String::isNotBlank),
                         drm = pendingDrm.build(),
+                        catchup = info?.catchup,
                     )
                     info?.labels?.takeIf { it.isNotEmpty() }?.let { totalEclipseLabels[channels.last().id] = it }
                     pendingInfo = null
@@ -888,6 +901,7 @@ private data class M3uInfo(
     val headers: Map<String, String> = emptyMap(),
     // Total Eclipse: epgfix's hometv-kind / -category / -region / -lang labels.
     val labels: Map<String, String> = emptyMap(),
+    val catchup: LiveTvCatchup? = null,
 )
 
 private val totalEclipseLabelNames = listOf("hometv-kind", "hometv-category", "hometv-region", "hometv-lang")
@@ -915,6 +929,7 @@ private fun parseExtInf(line: String): M3uInfo {
         epgId = readM3uAttribute(line, "tvg-id"),
         headers = headers,
         labels = totalEclipseLabelNames.mapNotNull { n -> readM3uAttribute(line, n)?.let { n to it } }.toMap(),
+        catchup = parseM3uCatchup { key -> readM3uAttribute(line, key) },
     )
 }
 

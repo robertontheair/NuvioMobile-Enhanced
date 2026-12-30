@@ -14,7 +14,9 @@ interface NuvioPlayerBridge {
         videoUrl: String,
         audioUrl: String?,
         headersJson: String?,
-        subtitlesJson: String? = null
+        subtitlesJson: String? = null,
+        // libmpv `demuxer-lavf-o` value (ClearKey keys), empty to clear it.
+        lavfOptions: String? = null
     )
     fun play()
     fun pause()
@@ -51,6 +53,8 @@ interface NuvioPlayerBridge {
         gamma: Int,
     )
     fun configureAudioOutput(audioOutput: String)
+    fun setAnimeShaderPaths(paths: List<String>)
+    fun setMotionInterpolation(enabled: Boolean)
     fun setNightMode(enabled: Boolean, filter: String, label: String)
     /** Total Eclipse: live TV pause and rewind. */
     fun setLiveRewindBuffer(enabled: Boolean)

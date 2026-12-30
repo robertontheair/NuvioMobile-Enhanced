@@ -63,12 +63,18 @@ internal fun AppBrandWordmark(
 
 @Composable
 internal fun PreloadAppBrandWordmark() {
-    val resource = rememberAppBrandWordmarkResource(icon = null)
+    rememberPreloadedWordmark(icon = null)
+}
+
+@Composable
+internal fun rememberPreloadedWordmark(icon: AppIconOption?): DrawableResource {
+    val resource = rememberAppBrandWordmarkResource(icon)
     val environment = rememberResourceEnvironment()
     LaunchedEffect(resource, environment) {
         AppBrandWordmarkCache.load(resource, environment)
         AppBrandWordmarkCache.load(Res.drawable.total_eclipse_logo, environment)
     }
+    return resource
 }
 
 /** Total Eclipse: width over height of the full-size logo (with its glow). */
