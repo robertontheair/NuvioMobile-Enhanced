@@ -68,8 +68,10 @@ internal object HouseholdSync {
 
     // TV setting names (HomeTV SettingsKey).
     private const val TV_ADDON_URLS = "nuvio.tv.settings.integrations.streamAddonManifestURLs"
-    private const val TV_TMDB_KEY = "nuvio.tv.settings.integrations.tmdbApiKey"
-    private const val TV_MDBLIST_KEY = "nuvio.tv.settings.integrations.mdbListApiKey"
+    // Service keys: since 2026-11-29 the TVs share them under fields of their own
+    // (hometvSharedCredentialFields); the setting's own name is what older TV builds wrote.
+    private val TV_TMDB_KEYS = listOf("hometv.icloud.tmdbApiKey", "nuvio.tv.settings.integrations.tmdbApiKey")
+    private val TV_MDBLIST_KEYS = listOf("hometv.icloud.cred.mdbListApiKey", "nuvio.tv.settings.integrations.mdbListApiKey")
 
     // Phone-only bookkeeping.
     private const val LOCAL_PROFILE_MAP = "totaleclipse.household.profileMap"
@@ -208,6 +210,11 @@ internal object HouseholdSync {
             ?: if (slot == 1) TV_PRIMARY_PROFILE_ID else return
         val settings = HouseholdCloudStore.stringSettings(TV_GLOBAL_SETTINGS_KEY) +
             HouseholdCloudStore.stringSettings(TV_PROFILE_SETTINGS_PREFIX + tvId)
+        // The profile's own keys, else the household's (the primary profile's first), as on the TVs.
+        val keySources = listOf(settings) + HouseholdCloudStore.keys()
+            .filter { it.startsWith(TV_PROFILE_SETTINGS_PREFIX) && it != TV_PROFILE_SETTINGS_PREFIX + tvId }
+            .sortedWith(compareBy({ it != TV_PROFILE_SETTINGS_PREFIX + TV_PRIMARY_PROFILE_ID }, { it }))
+            .map(HouseholdCloudStore::stringSettings)
 
         val baseImport = buildJsonObject {
             settings[TV_ADDON_URLS]?.lineSequence()?.map(String::trim)?.filter(String::isNotEmpty)?.toList()
@@ -217,13 +224,13 @@ internal object HouseholdSync {
                         urls.forEach { url -> add(buildJsonObject { put("url", url); put("enabled", true) }) }
                     })
                 }
-            settings[TV_TMDB_KEY]?.trim()?.takeIf { it.isNotEmpty() }?.let { key ->
+            householdServiceKey(keySources, TV_TMDB_KEYS)?.let { key ->
                 put("tmdb", buildJsonObject {
                     put("enabled", encodeSyncBoolean(true))
                     put("api_key", encodeSyncString(key))
                 })
             }
-            settings[TV_MDBLIST_KEY]?.trim()?.takeIf { it.isNotEmpty() }?.let { key ->
+            householdServiceKey(keySources, TV_MDBLIST_KEYS)?.let { key ->
                 put("mdblist", buildJsonObject {
                     put("enabled", encodeSyncBoolean(true))
                     put("api_key", encodeSyncString(key))
@@ -556,3 +563,9 @@ private val TV_LANGUAGE_CODES = mapOf(
     "Polish" to "pl", "Portuguese" to "pt", "Romanian" to "ro", "Russian" to "ru", "Spanish" to "es",
     "Swedish" to "sv", "Thai" to "th", "Turkish" to "tr", "Ukrainian" to "uk", "Vietnamese" to "vi",
 )
+
+/** The first filled-in value: every name in the first profile, then in the next one. */
+internal fun householdServiceKey(profiles: List<Map<String, String>>, names: List<String>): String? =
+    profiles.firstNotNullOfOrNull { settings ->
+        names.firstNotNullOfOrNull { settings[it]?.trim()?.takeIf(String::isNotEmpty) }
+    }

@@ -145,13 +145,23 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         ) {
             return
         }
+        val issuedAt = TraktPlatformClock.nowEpochMs()
         val item = buildItem(TrackingAnimeIdMapper.toImdbReference(event.media)) ?: return
+        // Total Eclipse: a note of what's playing, for a pause after a crash or kill.
+        if (action == TrackingScrobbleAction.START) {
+            com.nuvio.app.totaleclipse.TotalEclipseOpenPlayback.opened(
+                profileId, event.playbackId, item, event.progressPercent.toFloat(), issuedAt,
+            )
+        }
         val written = sendScrobble(
             profileId = profileId,
             action = action.wireValue,
             item = item,
             progressPercent = event.progressPercent.toFloat(),
         )
+        if (action != TrackingScrobbleAction.START && (written || completesPlayback)) {
+            com.nuvio.app.totaleclipse.TotalEclipseOpenPlayback.closed(profileId, item, issuedAt)
+        }
         if (completesPlayback && written && event.playbackId != 0L) {
             lastCompletedPlaybackId = event.playbackId
         }
@@ -164,6 +174,10 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
     suspend fun scrobbleStop(profileId: Int, item: TraktScrobbleItem, progressPercent: Float) {
         sendScrobble(profileId = profileId, action = "stop", item = item, progressPercent = progressPercent)
     }
+
+    /** Total Eclipse: true when Trakt has it. */
+    suspend fun scrobblePause(profileId: Int, item: TraktScrobbleItem, progressPercent: Float): Boolean =
+        sendScrobble(profileId = profileId, action = "pause", item = item, progressPercent = progressPercent)
 
     suspend fun buildItem(
         contentType: String,
@@ -265,16 +279,21 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         sendScrobbleNow(profileId, action, item, progressPercent)
     }
 
-    private suspend fun sendScrobbleNow(
+    internal suspend fun sendScrobbleNow(
         profileId: Int,
         action: String,
         item: TraktScrobbleItem,
         progressPercent: Float,
     ): Boolean {
         if (ProfileRepository.activeProfileId != profileId) return false
-        val headers = authorizedHeaders() ?: return false
-        if (ProfileRepository.activeProfileId != profileId) return false
         val clampedProgress = progressPercent.coerceIn(0f, 100f)
+        val headers = authorizedHeaders()
+        if (headers == null) {
+            // Total Eclipse: the sign-in couldn't be renewed (offline, or Trakt ended it): keep a finished title.
+            if (action == "stop") com.nuvio.app.totaleclipse.TotalEclipseTraktOutbox.addFinished(profileId, item, clampedProgress)
+            return false
+        }
+        if (ProfileRepository.activeProfileId != profileId) return false
         if (shouldSkip(profileId, action, item.itemKey, clampedProgress)) return false
 
         val url = "$BASE_URL/scrobble/$action"
@@ -363,7 +382,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             log.w {
                 "Failed Trakt scrobble $action: HTTP ${response.status} ${response.statusText.ifBlank { "<no-status-text>" }}"
             }
-            if (action == "stop" && (response.status == 429 || response.status >= 500)) {
+            if (action == "stop" && (response.status == 401 || response.status == 429 || response.status >= 500)) {
                 com.nuvio.app.totaleclipse.TotalEclipseTraktOutbox.addFinished(profileId, item, clampedProgress)
             }
             return false

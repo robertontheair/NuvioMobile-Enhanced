@@ -141,7 +141,13 @@ internal object TotalEclipseTraktOutbox {
             val all = load(profile)
             when {
                 status in 200..299 -> save(profile, all - entry)
-                status == 401 || status == 429 || status >= 500 -> {
+                // The sign-in's fault, not the play's (the HTTP client already tried to renew it):
+                // it waits, uncounted, for a renewal or a new sign-in.
+                status == 401 -> {
+                    InAppLogger.warn(TAG, "Trakt refused the sign-in; ${waiting.size} plays keep waiting")
+                    return
+                }
+                status == 429 || status >= 500 -> {
                     val next = entry.copy(tries = entry.tries + 1)
                     save(profile, all.map { if (it == entry) next.copy(parked = next.tries >= MAX_TRIES) else it })
                     InAppLogger.warn(TAG, "Trakt HTTP $status; will try again")
@@ -168,7 +174,10 @@ internal object TotalEclipseTraktOutbox {
                 headers, "",
             )
         }.getOrNull() ?: return null
-        if (response.status !in 200..299) return null
+        if (response.status !in 200..299) {
+            InAppLogger.warn(TAG, "Trakt HTTP ${response.status} for the history check; plays keep waiting")
+            return null
+        }
         return runCatching {
             json.parseToJsonElement(response.body).jsonArray.any { row ->
                 val obj = row.jsonObject

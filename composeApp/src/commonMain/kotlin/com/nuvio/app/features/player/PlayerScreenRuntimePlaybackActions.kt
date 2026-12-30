@@ -858,6 +858,10 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek(targetMs: Long) {
 internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
     if (!shouldTrackWatchProgress) return
     notifySmartDownloadsProgress()
+    // Total Eclipse: where it is, for a Trakt pause after a crash or kill (writes every 30 s).
+    if (hasRequestedScrobbleStartForCurrentItem) {
+        com.nuvio.app.totaleclipse.TotalEclipseOpenPlayback.progress(scrobblePlaybackId, currentPlaybackProgressPercent())
+    }
     val now = WatchProgressClock.nowEpochMs()
     if (now - lastProgressPersistEpochMs < PlaybackProgressPersistIntervalMs) return
     lastProgressPersistEpochMs = now

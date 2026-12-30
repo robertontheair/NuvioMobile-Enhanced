@@ -593,6 +593,11 @@ object TraktAuthRepository : TrackingAuthProvider {
         )
     }
 
+    // Total Eclipse: for a sign-in Trakt refuses before its stated expiry (TotalEclipseTraktRenewal).
+    internal val loadedProfileId: Int get() = currentProfileId
+    internal val loadedAccessToken: String? get() = authState.accessToken
+    internal suspend fun renewToken(profileId: Int): Boolean = refreshTokenIfNeeded(force = true, profileId = profileId)
+
     private suspend fun refreshTokenIfNeeded(force: Boolean, profileId: Int = currentProfileId): Boolean = refreshMutex.withLock {
         if (!hasRequiredCredentials()) return@withLock false
         val refreshToken = authState.refreshToken?.takeIf { it.isNotBlank() }

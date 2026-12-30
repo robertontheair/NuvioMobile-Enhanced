@@ -228,6 +228,7 @@ internal object TraktSyncRepository : TrackingProfileStore {
             _state.value = TraktSyncState(snapshot = stored, hasLoaded = true)
             // Total Eclipse: Trakt answers again, so send what was waiting.
             com.nuvio.app.totaleclipse.TotalEclipseTraktOutbox.flush()
+            com.nuvio.app.totaleclipse.TotalEclipseOpenPlayback.recover(profileId, stored)
         }
     }
 

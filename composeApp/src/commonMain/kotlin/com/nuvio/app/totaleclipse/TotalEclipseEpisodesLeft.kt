@@ -107,7 +107,11 @@ internal fun rememberTotalEclipseEpisodesLeft(item: MetaPreview): Int? {
     return left
 }
 
-/** Aired episodes not yet watched; null when none of them is watched. */
+/**
+ * Aired episodes after the furthest one watched, as on the TVs (HomeTV 90d94afa9): a show started
+ * deep in said "229 episodes left". With gaps but nothing after the furthest one (a finale watched
+ * out of order), every unwatched one counts. Null when none is watched, 0 when all are.
+ */
 internal fun totalEclipseEpisodesLeft(
     episodes: List<TotalEclipseEpisodeGuideCache.Episode>,
     todayIsoDate: String,
@@ -115,9 +119,12 @@ internal fun totalEclipseEpisodesLeft(
 ): Int? {
     val aired = episodes.filter { ep -> ep.r == null || ep.r <= todayIsoDate }
     if (aired.isEmpty()) return null
-    val watchedCount = aired.count { isWatched(it.s, it.e) }
-    if (watchedCount == 0) return null
-    return aired.size - watchedCount
+    val order = compareBy<TotalEclipseEpisodeGuideCache.Episode>({ it.s }, { it.e })
+    val watched = aired.filter { isWatched(it.s, it.e) }
+    val furthest = watched.maxWithOrNull(order) ?: return null
+    val left = aired.size - watched.size
+    val after = aired.count { order.compare(it, furthest) > 0 }
+    return if (left > 0 && after > 0) after else left
 }
 
 private val seriesTypes = setOf("series", "show", "tv", "tvshow", "anime")

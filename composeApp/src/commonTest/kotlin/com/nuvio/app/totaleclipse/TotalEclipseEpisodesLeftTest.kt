@@ -26,4 +26,17 @@ class TotalEclipseEpisodesLeftTest {
     fun nothing_watched_is_null() {
         assertNull(totalEclipseEpisodesLeft(guide, today) { _, _ -> false })
     }
+
+    @Test
+    fun counts_from_the_furthest_watched() {
+        // Started at S2: the first season isn't "left".
+        val more = guide + ep(2, 3, "2026-03-08")
+        assertEquals(1, totalEclipseEpisodesLeft(more, today) { s, e -> s == 2 && e == 1 })
+        assertEquals(1, totalEclipseEpisodesLeft(more.reversed(), today) { s, e -> s == 2 && e == 1 })
+    }
+
+    @Test
+    fun last_one_watched_out_of_order_counts_the_gaps() {
+        assertEquals(3, totalEclipseEpisodesLeft(guide, today) { s, e -> s == 2 && e == 1 })
+    }
 }
