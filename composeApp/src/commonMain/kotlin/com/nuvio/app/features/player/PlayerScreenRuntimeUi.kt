@@ -561,6 +561,12 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 episode = activeEpisodeNumber,
             )
         },
+        // Total Eclipse: no background connections to the IPTV provider.
+        preparesPictures = !com.nuvio.app.totaleclipse.isIptvProviderTitle(
+            contentType = contentType,
+            parentMetaType = parentMetaType,
+            url = activePlaybackSourceUrl,
+        ),
     )
     // The background pictures pause while the app isn't in front.
     val seekPreviewLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
