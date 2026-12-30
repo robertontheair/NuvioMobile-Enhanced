@@ -9,6 +9,9 @@ object TotalEclipse {
     /** Nuvio's alternate icons are Nuvio-branded, so the picker is hidden. */
     const val SHOW_APP_ICON_PICKER = false
 
+    /** Upstream opens with an animated Nuvio symbol (1.1.0); ours opens with the Total Eclipse logo. */
+    const val OWN_LAUNCH_LOGO = true
+
     /** No Nuvio account: start in a local (anonymous) account, as the Apple TVs do. */
     const val SKIP_NUVIO_SIGN_IN = true
 

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -48,9 +49,17 @@ internal fun AppIntroContent(
     playIntro: Boolean = false,
     onIntroFinished: () -> Unit = {},
 ) {
-    if (playIntro) {
+    // Total Eclipse: our own logo opens the app instead of upstream's animated Nuvio symbol.
+    if (playIntro && !com.nuvio.app.totaleclipse.TotalEclipse.OWN_LAUNCH_LOGO) {
         LaunchIntroContent(modifier = modifier, onIntroFinished = onIntroFinished)
         return
+    }
+    if (playIntro) {
+        val currentOnIntroFinished by rememberUpdatedState(onIntroFinished)
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(AppIntroMinDurationMs)
+            currentOnIntroFinished()
+        }
     }
     val wordmarkAlpha = remember { Animatable(0f) }
     val wordmarkScale = remember { Animatable(0.55f) }

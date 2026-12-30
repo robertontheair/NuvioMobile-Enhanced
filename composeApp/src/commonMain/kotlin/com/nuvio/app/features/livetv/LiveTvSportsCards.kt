@@ -480,6 +480,8 @@ internal fun formatSportsStart(startMillis: Long, nowMillis: Long): String {
     val time = formatLiveTvEpgTime(startMillis)
     if (start.date == today) return time
     val (_, month, day) = start.date.toString().split('-')
+    // Total Eclipse: "1/2 4:30 PM" where the clock is 12-hour (the US); "02/01 16:30" elsewhere.
+    if (!com.nuvio.app.totaleclipse.TotalEclipseClock.uses24Hours) return "${month.toInt()}/${day.toInt()} $time"
     return "$day/$month $time"
 }
 
